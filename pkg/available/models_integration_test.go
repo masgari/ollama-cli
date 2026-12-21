@@ -6,7 +6,6 @@ package available
 import (
 	"context"
 	"net/http"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -77,10 +76,32 @@ func TestIntegrationFetchModelsFromOllama(t *testing.T) {
 		t.Errorf("None of the models have pull counts, expected at least some to have pull counts")
 	}
 
+	hasTags := false
+	for _, m := range models {
+		if m.Tags != "" {
+			hasTags = true
+			break
+		}
+	}
+	if !hasTags {
+		t.Errorf("None of the models have tag counts, expected at least some to have tags")
+	}
+
+	hasUpdated := false
+	for _, m := range models {
+		if m.Updated != "" {
+			hasUpdated = true
+			break
+		}
+	}
+	if !hasUpdated {
+		t.Errorf("None of the models have updated timestamps, expected at least some to have updated values")
+	}
+
 	// Find a model with the fields currently present on the search listing
 	var completeModel *Model
 	for i, m := range models {
-		if m.Name != "" && m.Description != "" && m.Size != "" && m.Pulls != "" {
+		if m.Name != "" && m.Description != "" && m.Size != "" && m.Pulls != "" && m.Tags != "" && m.Updated != "" {
 			completeModel = &models[i]
 			break
 		}
@@ -89,7 +110,7 @@ func TestIntegrationFetchModelsFromOllama(t *testing.T) {
 	if completeModel != nil {
 		t.Logf("Found a complete model: %+v", *completeModel)
 	} else {
-		t.Logf("Could not find a model with name, description, size, and pulls")
+		t.Errorf("Could not find a model with name, description, size, pulls, tags, and updated")
 	}
 
 	// Verify that we can filter models by name using a token we know exists
@@ -115,15 +136,10 @@ func TestIntegrationFetchModelsFromOllama(t *testing.T) {
 		var sizeValue float64
 		for _, m := range models {
 			if m.Size != "" {
-				// Extract the first size if there are multiple
 				sizes := strings.Split(m.Size, ", ")
 				if len(sizes) > 0 {
-					sizeStr := sizes[0]
-					// Remove the 'B' suffix
-					sizeStr = strings.TrimSuffix(strings.TrimSuffix(sizeStr, "B"), "b")
-					var err error
-					sizeValue, err = strconv.ParseFloat(sizeStr, 64)
-					if err == nil {
+					sizeValue = extractNumericValue(sizes[0])
+					if sizeValue > 0 {
 						break
 					}
 				}
