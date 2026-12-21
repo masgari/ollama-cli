@@ -68,16 +68,18 @@ func NewModelFetcher(client *http.Client, url string) *ModelFetcher {
 var (
 	modelBlockRegex   = regexp.MustCompile(`(?s)<li\b[^>]*>\s*<a href="/library/[^"]+".*?</li>`)
 	nameRegex         = regexp.MustCompile(`href="/library/([^"]+)"`)
-	descRegex         = regexp.MustCompile(`<p class="[^"]*max-w-[^"]*"[^>]*>(.*?)</p>`)
-	sizeRegex         = regexp.MustCompile(`bg-\[#ddf4ff\][^>]*>\s*(\d+(?:\.\d+)?[bBmM])\s*<`)
+	descRegex         = regexp.MustCompile(`(?s)<p\b[^>]*>(.*?)</p>`)
+	sizeRegex         = regexp.MustCompile(`bg-\[#ddf4ff\][^>]*>\s*((?:e)?\d+(?:\.\d+)?(?:x\d+(?:\.\d+)?)?[bBmM])\s*<`)
 	capabilityRegex   = regexp.MustCompile(`bg-indigo-50[^>]*>\s*([a-zA-Z]+)\s*<`)
 	pullsRegex        = regexp.MustCompile(`(?s)title="[\d,]+ downloads"[^>]*>.*?<span[^>]*>\s*([^<]+?)\s*</span>`)
 	pullsTitleRegex   = regexp.MustCompile(`title="([\d,]+) downloads"`)
-	tagsRegex         = regexp.MustCompile(`(?s)<span[^>]*>\s*([^<]+?)\s*</span>\s*<span[^>]*>\s*(?:&nbsp;)?\s*Tags?\s*</span>`)
-	updatedRegex      = regexp.MustCompile(`(?s)Updated(?:&nbsp;|\s)*</span>\s*<span[^>]*>\s*([^<]+?)\s*</span>`)
-	updatedTitleRe    = regexp.MustCompile(`title="([^"]+)"[^>]*>\s*(?:<svg[\s\S]*?</svg>\s*)?<span[^>]*>\s*Updated(?:&nbsp;|\s)*</span>\s*<span[^>]*>\s*([^<]+?)\s*</span>`)
+	tagsRegex         = regexp.MustCompile(`(?i)(\d+)\s+tags?\b`)
+	updatedCompactRe  = regexp.MustCompile(`title="Updated [^"]+"[^>]*>\s*(\d+(?:mo|[hdwmy]))\s*<`)
+	updatedTitleRe    = regexp.MustCompile(`title="Updated ([^"]+)"`)
 	nextPageRegex     = regexp.MustCompile(`hx-get="/search\?page=(\d+)"`)
 	libraryFileSizeRe = regexp.MustCompile(`(\d+(?:\.\d+)?\s*[GMK]B)\s*·`)
+	compactUpdatedRe  = regexp.MustCompile(`(?i)^(\d+)(mo|[hdwmy])$`)
+	moeSizeRe         = regexp.MustCompile(`(?i)^\d+(?:\.\d+)?x(\d+(?:\.\d+)?)([bm])$`)
 
 	validSorts = map[string]bool{
 		"newest":  true,
@@ -400,14 +402,10 @@ func parseModels(pageHTML string) ([]Model, error) {
 			model.Tags = strings.TrimSpace(tagsMatch[1])
 		}
 
-		if updatedMatch := updatedRegex.FindStringSubmatch(block); len(updatedMatch) >= 2 {
+		if updatedMatch := updatedCompactRe.FindStringSubmatch(block); len(updatedMatch) >= 2 {
 			model.Updated = strings.TrimSpace(updatedMatch[1])
-		} else if titleMatch := updatedTitleRe.FindStringSubmatch(block); len(titleMatch) >= 3 {
-			// Prefer relative display text; fall back to absolute title if needed.
-			model.Updated = strings.TrimSpace(titleMatch[2])
-			if model.Updated == "" {
-				model.Updated = strings.TrimSpace(titleMatch[1])
-			}
+		} else if titleMatch := updatedTitleRe.FindStringSubmatch(block); len(titleMatch) >= 2 {
+			model.Updated = strings.TrimSpace(titleMatch[1])
 		}
 
 		models = append(models, model)
@@ -447,6 +445,10 @@ func parseUpdateTime(updated string) time.Time {
 		return time.Time{}
 	}
 
+	updated = strings.TrimSpace(updated)
+	updated = strings.TrimSpace(strings.TrimPrefix(updated, "Updated "))
+	updated = strings.TrimSpace(strings.TrimPrefix(updated, "updated "))
+
 	formats := []string{
 		"2006-01-02",
 		"Jan 2, 2006",
@@ -464,6 +466,27 @@ func parseUpdateTime(updated string) time.Time {
 	}
 
 	lower := strings.ToLower(updated)
+	if compact := compactUpdatedRe.FindStringSubmatch(lower); len(compact) == 3 {
+		n, err := strconv.Atoi(compact[1])
+		if err == nil {
+			now := time.Now()
+			switch compact[2] {
+			case "h":
+				return now.Add(-time.Duration(n) * time.Hour)
+			case "d":
+				return now.AddDate(0, 0, -n)
+			case "w":
+				return now.AddDate(0, 0, -n*7)
+			case "mo":
+				return now.AddDate(0, -n, 0)
+			case "y":
+				return now.AddDate(-n, 0, 0)
+			case "m":
+				return now.Add(-time.Duration(n) * time.Minute)
+			}
+		}
+	}
+
 	if strings.Contains(lower, "yesterday") {
 		return time.Now().AddDate(0, 0, -1)
 	}
@@ -546,10 +569,14 @@ func FilterBySize(models []Model, maxSize float64) []Model {
 }
 
 // extractNumericValue extracts the numeric value from a size string in billions
-// (e.g., "1.5b" -> 1.5, "270m" -> 0.27).
+// (e.g., "1.5b" -> 1.5, "270m" -> 0.27, "e4b" -> 4, "8x7b" -> 7).
 func extractNumericValue(size string) float64 {
 	size = strings.TrimSpace(size)
 	lower := strings.ToLower(size)
+	lower = strings.TrimPrefix(lower, "e")
+	if moe := moeSizeRe.FindStringSubmatch(lower); len(moe) == 3 {
+		lower = moe[1] + moe[2]
+	}
 	switch {
 	case strings.HasSuffix(lower, "m"):
 		val, _ := strconv.ParseFloat(strings.TrimSuffix(lower, "m"), 64)

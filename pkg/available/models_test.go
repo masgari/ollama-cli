@@ -12,6 +12,10 @@ import (
 )
 
 func sampleModelHTML(name, desc, size, pulls string) string {
+	return sampleModelHTMLFull(name, desc, size, pulls, "", "")
+}
+
+func sampleModelHTMLFull(name, desc, size, pulls, tags, updated string) string {
 	sizeSpans := ""
 	for _, s := range strings.Split(size, ", ") {
 		if s == "" {
@@ -22,23 +26,37 @@ func sampleModelHTML(name, desc, size, pulls string) string {
 
 	pullsHTML := ""
 	if pulls != "" {
-		pullsHTML = `<span class="inline-flex shrink-0 items-center gap-1.5 text-[13px] leading-7 tabular-nums text-black/60" title="1,000 downloads"><svg class="h-[1.15em] w-[1.15em] flex-none" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true"></svg><span >` + pulls + `</span></span>`
+		pullsHTML = `<span class="inline-flex items-center gap-1.5 tabular-nums text-ink sm:mr-1" title="1,000 downloads"><svg class="flex-none" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"></svg><span >` + pulls + `</span></span>`
+	}
+
+	tagsHTML := ""
+	if tags != "" {
+		tagsHTML = `<span class="inline-flex items-center gap-1.5 tabular-nums text-ink sm:mr-1"><svg class="flex-none" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"></svg><span >` + tags + ` tags</span></span>`
+	}
+
+	updatedHTML := ""
+	if updated != "" {
+		updatedHTML = `<span class="flex-none text-[15px] tabular-nums text-muted" title="Updated December 19, 2026">` + updated + `</span>`
 	}
 
 	return `
-<li class="border-b border-black/[0.08]">
-  <a href="/library/` + name + `" class="group flex items-start justify-between gap-6 py-6">
-    <div class="min-w-0 flex-1">
-      <h2 class="truncate text-xl font-medium leading-7 tracking-tight underline-offset-4 group-hover:underline" title="` + name + `">
+<li class="border-t-[0.5px] border-line first:border-t-0">
+  <a href="/library/` + name + `" class="group grid grid-cols-1 gap-x-4 px-4 py-6 sm:grid-cols-[minmax(0,1fr)_auto] md:px-7">
+    <div class="flex min-w-0 items-baseline gap-2.5">
+      <h2 class="min-w-0 truncate text-xl font-medium leading-7 tracking-tight underline-offset-4 group-hover:underline" title="` + name + `">
         <span >` + name + `</span>
       </h2>
-      <p class="mt-1 max-w-2xl truncate text-sm leading-6 text-black/60" title="` + desc + `">` + desc + `</p>
-      <div class="mt-3 flex flex-wrap items-center gap-2 text-[13px] leading-5 text-black/60">
-        <span class="inline-flex items-center rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-600 sm:text-[13px]">vision</span>
-        ` + sizeSpans + `
-      </div>
+      ` + updatedHTML + `
     </div>
-    ` + pullsHTML + `
+    <div class="order-last mt-3 flex flex-wrap items-center gap-2 text-[13px] leading-5 sm:order-none sm:mt-0 sm:max-w-[20rem] sm:justify-end sm:self-center">
+      <span class="inline-flex items-center rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-600 sm:text-[13px]">vision</span>
+    </div>
+    <p class="mt-1 line-clamp-2 text-[15px] leading-6 text-black sm:col-span-2">` + desc + `</p>
+    <div class="mt-3 flex flex-wrap items-center gap-2 text-sm text-black/60 sm:col-span-2">
+      ` + pullsHTML + `
+      ` + tagsHTML + `
+      ` + sizeSpans + `
+    </div>
   </a>
 </li>`
 }
@@ -269,6 +287,52 @@ func TestParseModels(t *testing.T) {
 	}
 }
 
+func TestParseModelsCurrentListingFields(t *testing.T) {
+	html := `<ul>` + sampleModelHTMLFull("muse-glimmer-1.5", "Meta&#39;s open model", "e4b, 26b", "61.6K", "6", "2d") + `</ul>`
+
+	models, err := parseModels(html)
+	if err != nil {
+		t.Fatalf("parseModels() error = %v", err)
+	}
+	if len(models) != 1 {
+		t.Fatalf("parseModels() returned %d models, want 1", len(models))
+	}
+	got := models[0]
+	if got.Name != "muse-glimmer-1.5" {
+		t.Errorf("Name = %q, want muse-glimmer-1.5", got.Name)
+	}
+	if got.Description != "Meta's open model" {
+		t.Errorf("Description = %q, want unescaped apostrophe", got.Description)
+	}
+	if got.Size != "e4b, 26b" {
+		t.Errorf("Size = %q, want %q", got.Size, "e4b, 26b")
+	}
+	if got.Pulls != "61.6K" {
+		t.Errorf("Pulls = %q, want 61.6K", got.Pulls)
+	}
+	if got.Tags != "6" {
+		t.Errorf("Tags = %q, want 6", got.Tags)
+	}
+	if got.Updated != "2d" {
+		t.Errorf("Updated = %q, want 2d", got.Updated)
+	}
+}
+
+func TestParseModelsMoESize(t *testing.T) {
+	html := `<ul>` + sampleModelHTML("mixtral", "Mixture of experts", "8x7b, 8x22b", "1M") + `</ul>`
+
+	models, err := parseModels(html)
+	if err != nil {
+		t.Fatalf("parseModels() error = %v", err)
+	}
+	if len(models) != 1 {
+		t.Fatalf("parseModels() returned %d models, want 1", len(models))
+	}
+	if models[0].Size != "8x7b, 8x22b" {
+		t.Errorf("Size = %q, want %q", models[0].Size, "8x7b, 8x22b")
+	}
+}
+
 func TestParseModelsMultipleSizes(t *testing.T) {
 	html := `<ul>` + sampleModelHTML("ornith", "Self-improving model", "9b, 35b", "12K") + `</ul>`
 
@@ -466,6 +530,8 @@ func TestParseUpdateTimeSingular(t *testing.T) {
 		{"1 hour ago", time.Hour},
 		{"1 day ago", 24 * time.Hour},
 		{"1 week ago", 7 * 24 * time.Hour},
+		{"2d", 48 * time.Hour},
+		{"2w", 14 * 24 * time.Hour},
 	}
 	for _, tt := range cases {
 		got := parseUpdateTime(tt.in)
@@ -473,6 +539,18 @@ func TestParseUpdateTimeSingular(t *testing.T) {
 		if diff < tt.want-time.Minute || diff > tt.want+time.Minute {
 			t.Errorf("parseUpdateTime(%q) delta = %v, want about %v", tt.in, diff, tt.want)
 		}
+	}
+
+	gotMonth := parseUpdateTime("1mo")
+	wantMonth := time.Now().AddDate(0, -1, 0)
+	if gotMonth.Sub(wantMonth) > time.Minute || wantMonth.Sub(gotMonth) > time.Minute {
+		t.Errorf("parseUpdateTime(%q) = %v, want about %v", "1mo", gotMonth, wantMonth)
+	}
+
+	gotDate := parseUpdateTime("December 19, 2026")
+	wantDate := time.Date(2026, time.December, 19, 0, 0, 0, 0, time.UTC)
+	if !gotDate.Equal(wantDate) {
+		t.Errorf("parseUpdateTime(%q) = %v, want %v", "December 19, 2026", gotDate, wantDate)
 	}
 }
 
@@ -483,6 +561,8 @@ func TestFilterBySize(t *testing.T) {
 		{Name: "llama3", Size: "3.5B, 7.0B"},
 		{Name: "gemma2", Size: "4.0B"},
 		{Name: "embedding", Size: "270m, 740m"},
+		{Name: "medgemma2", Size: "e4b, 26b"},
+		{Name: "mixtral", Size: "8x7b"},
 	}
 
 	tests := []struct {
@@ -503,6 +583,8 @@ func TestFilterBySize(t *testing.T) {
 				{Name: "llama3", Size: "3.5B, 7.0B"},
 				{Name: "gemma2", Size: "4.0B"},
 				{Name: "embedding", Size: "270m, 740m"},
+				{Name: "medgemma2", Size: "e4b, 26b"},
+				{Name: "mixtral", Size: "8x7b"},
 			},
 		},
 		{
@@ -512,6 +594,7 @@ func TestFilterBySize(t *testing.T) {
 				{Name: "llama3", Size: "3.5B, 7.0B"},
 				{Name: "gemma2", Size: "4.0B"},
 				{Name: "embedding", Size: "270m, 740m"},
+				{Name: "medgemma2", Size: "e4b, 26b"},
 			},
 		},
 		{
