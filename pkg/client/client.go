@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"errors"
@@ -111,24 +112,53 @@ func (c *OllamaClient) createClient(timeout time.Duration, forPull bool) *api.Cl
 		httpClient.Transport = &headerTransport{
 			base:    transport,
 			headers: c.config.Headers,
+			origin:  c.serverURL,
 		}
 	}
 
 	return api.NewClient(c.serverURL, httpClient)
 }
 
-// headerTransport wraps the base transport to add custom headers
+// headerTransport wraps the base transport to add custom headers.
+//
+// The headers are only attached to requests for the configured server
+// origin. They are documented for authentication tokens, and
+// http.Client deliberately strips Authorization when a redirect crosses
+// to another host; re-adding the headers on every RoundTrip would undo
+// that protection and leak the token to the redirect target. An
+// http -> https upgrade on the same host keeps the headers, an
+// https -> http downgrade does not.
 type headerTransport struct {
 	base    http.RoundTripper
 	headers map[string]string
+	origin  *url.URL
 }
 
 func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	// Add all configured headers to the request
-	for key, value := range t.headers {
-		req.Header.Set(key, value)
+	if !t.sameOrigin(req.URL) {
+		return t.base.RoundTrip(req)
 	}
-	return t.base.RoundTrip(req)
+	// Clone before modifying: a RoundTripper must not mutate the
+	// caller's request.
+	clone := req.Clone(req.Context())
+	for key, value := range t.headers {
+		clone.Header.Set(key, value)
+	}
+	return t.base.RoundTrip(clone)
+}
+
+func (t *headerTransport) sameOrigin(u *url.URL) bool {
+	if t.origin == nil || u == nil {
+		return false
+	}
+	if !strings.EqualFold(u.Host, t.origin.Host) {
+		return false
+	}
+	if strings.EqualFold(u.Scheme, t.origin.Scheme) {
+		return true
+	}
+	// Allow the http -> https upgrade, never the downgrade.
+	return strings.EqualFold(t.origin.Scheme, "http") && strings.EqualFold(u.Scheme, "https")
 }
 
 // ListModels lists all models available on the Ollama server
